@@ -1,0 +1,13 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Redeploy auth-service",
+			"type": "shell",
+			"command": "docker-compose build auth-service && docker-compose up -d auth-service && docker-compose logs --tail 50 auth-service",
+			"problemMatcher": [
+				"$docker-cli"
+			]
+		}
+	]
+}
