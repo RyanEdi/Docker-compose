@@ -1,0 +1,11 @@
+# Variáveis de ambiente (nunca versionar)
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Sistema
+.DS_Store
+Thumbs.db

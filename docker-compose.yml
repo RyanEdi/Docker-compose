@@ -1,0 +1,209 @@
+# ─────────────────────────────────────────────
+# Sovereign — Editorial Jurídico
+# Produção com Docker Compose
+# ─────────────────────────────────────────────
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+
+  # ── PostgreSQL ──────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: sovereign-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    logging: *default-logging
+
+  # ── Auth Service  (porta 3334) ───────────────
+  auth-service:
+    build:
+      context: ../auth-service
+    container_name: sovereign-auth
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+      SESSION_SECRET: ${SESSION_SECRET}
+      CPF_SECRET: ${CPF_SECRET}
+      EMAIL_SECRET: ${EMAIL_SECRET}
+      PORT: 3334
+      DISABLE_AUDIT_LOGS: '1'
+    volumes:
+      - uploads:/app/uploads
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3334/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    logging: *default-logging
+
+  # ── Clients Service  (porta 3335) ───────────
+  clients-service:
+    build:
+      context: ../clients-service
+    container_name: sovereign-clients
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+      SESSION_SECRET: ${SESSION_SECRET}
+      DATA_SECRET: ${DATA_SECRET}
+      PORT: 3335
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3335/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    logging: *default-logging
+
+  # ── Petitions Service  (porta 3336) ─────────
+  petitions-service:
+    build:
+      context: ../petitions-service
+    container_name: sovereign-petitions
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+      SESSION_SECRET: ${SESSION_SECRET}
+      PORT: 3336
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3336/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    logging: *default-logging
+
+  # ── API Gateway  (porta 3333) ────────────────
+  api-gateway:
+    build:
+      context: ../api-gateway
+    container_name: sovereign-gateway
+    restart: unless-stopped
+    depends_on:
+      - auth-service
+      - clients-service
+      - petitions-service
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      SESSION_SECRET: ${SESSION_SECRET}
+      AUTH_SERVICE_HOST: auth-service
+      AUTH_SERVICE_PORT: 3334
+      CLIENTS_SERVICE_HOST: clients-service
+      CLIENTS_SERVICE_PORT: 3335
+      PETITIONS_SERVICE_HOST: petitions-service
+      PETITIONS_SERVICE_PORT: 3336
+      PORT: 3333
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3333/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    logging: *default-logging
+
+  # ── Frontend  (porta 8080 → nginx do host faz SSL) ──
+  frontend:
+    build:
+      context: ../frontend-app
+      args:
+        VITE_API_BASE: ""
+    container_name: sovereign-frontend
+    restart: unless-stopped
+    # Exposto apenas no localhost do servidor — nginx do host proxia com SSL
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      - api-gateway
+    networks:
+      - internal
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    logging: *default-logging
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  pgdata:
+  uploads:
